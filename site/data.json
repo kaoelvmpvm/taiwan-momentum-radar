@@ -1,7 +1,7 @@
 {
   "version": "D6-M v1.0",
   "asof": "2026-12-08",
-  "generated": "2026-12-08T16:16:32+08:00",
+  "generated": "2026-12-08T18:50:09+08:00",
   "status": "partial_turnover",
   "message": "動能已查核；待證交所當日換手率資料，I2預覽暫停（晚間及次晨自動補算）",
   "coverage": 150,
@@ -2296,7 +2296,7 @@
       "rank_delta": 0
     }
   ],
-  "last_attempt": "2026-12-08T16:16:32+08:00",
+  "last_attempt": "2026-12-08T18:50:09+08:00",
   "is_month_end": false,
   "sources": [
     "元大0050及0051持股代理池（非官方歷史成分名單）",
