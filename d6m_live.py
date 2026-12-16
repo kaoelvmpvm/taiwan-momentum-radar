@@ -114,6 +114,13 @@ def response_detail(response):
     prefix=' '.join(raw[:240].decode('utf-8-sig',errors='replace').split())[:150]
     return f'HTTP {status}；Content-Type {ct}；{len(raw)} bytes；前段：{prefix}'
 
+class SharesPending(ValueError):
+    '''TWSE explicitly reports that the requested shares date is not available yet.'''
+
+def awaiting_publication(asof, now, cal):
+    next_day=next((d for d in cal['sessions'] if d>asof),None)
+    return bool(next_day and (now.date().isoformat(),now.time())<(next_day,dt_time(8,0)))
+
 def daily_table(day,kind):
     field='成交股數' if kind=='volume' else '發行股數'
     p=CACHE/f'{day}_{kind}.json'
@@ -126,13 +133,17 @@ def daily_table(day,kind):
     # Identical report and date in both formats; never substitute a different session.
     params={'date':day.replace('-',''),('type' if kind=='volume' else 'selectType'):'ALLBUT0999'}
     errors=[]
+    pending=False
     for i in range(3):
         for fmt in ('json','csv'):
             response=None
+            if fmt=="json":pending=False
             try:
                 response=requests.get(url,params={'date':params['date'],'response':fmt,**{k:v for k,v in params.items() if k!='date'}},headers={'User-Agent':'Mozilla/5.0'},timeout=25)
                 response.raise_for_status()
                 x=response.json() if fmt=='json' else parse_report_csv(response.content,day,field)
+                if fmt=='json' and kind=='shares':
+                    pending=x.get('stat')=='查詢日期大於可查詢最大日期，請重新查詢!' and x.get('total')==0
                 out=date_and_fields(x,day,field)
                 CACHE.mkdir(exist_ok=True)
                 write(p,x)
@@ -142,12 +153,15 @@ def daily_table(day,kind):
                 error=f'{fmt}: {type(exc).__name__}: {str(exc)[:180]}；{response_detail(response)}'
                 errors.append(error)
                 print(f'{day} {kind} attempt {i+1}: {error}',flush=True)
+        if pending:
+            raise SharesPending(f'{day} 發行股數尚未公布')
         if i<2:time.sleep(3*(i+1))
     raise ValueError(f'{day} {kind}: {"；".join(errors[-2:])}')
 
 def collect_turnover(days,codes):
     if len(days)!=20 or len(set(days))!=20:raise ValueError('20個不同交易日不足')
     totals={c:0. for c in codes};missing=set();errors=[];verified=0
+    pending=False
     deadline=time.monotonic()+8*60
     # A missing latest report must not prevent all older dated reports from being saved.
     for day in reversed(days):
@@ -157,6 +171,9 @@ def collect_turnover(days,codes):
         values={}
         for kind in ('volume','shares'):
             try:values[kind]=daily_table(day,kind)
+            except SharesPending as exc:
+                pending=day==days[-1] and kind=='shares'
+                errors.append(str(exc))
             except Exception as exc:errors.append(f'{day} {kind}: {str(exc)[:240]}')
         if len(values)!=2:continue
         v,s=values['volume'],values['shares'];verified+=1
@@ -164,6 +181,8 @@ def collect_turnover(days,codes):
             if c not in v or s.get(c,0)<=0:missing.add(c)
             else:totals[c]+=100*v[c]/s[c]
     print(f'換手率整日報表稽核：{verified}/20；缺漏報表 {len(errors)} 份',flush=True)
+    if pending and verified==19 and len(errors)==1 and not missing:
+        raise SharesPending(errors[0])
     if errors:raise ValueError(f'{verified}/20 日完整；缺漏 {len(errors)} 份：'+'；'.join(errors[:4]))
     return {c:None if c in missing else totals[c] for c in codes}
 def fetch_prices(now,cal):
@@ -251,7 +270,9 @@ def fetch_observation(now,cal):
     codes=[r['code'] for r in rows]
     try:turnover=collect_turnover(days,codes)
     except Exception as exc:
-        turnover_complete=False;turnover={c:None for c in codes}
+        # None denotes an explicit publication delay, False a failed audit.
+        turnover_complete=None if isinstance(exc,SharesPending) else False
+        turnover={c:None for c in codes}
         print(f'換手率來源尚未通過稽核：{exc}',flush=True)
     for r in rows:
         r['t20']=turnover[r['code']]
@@ -327,11 +348,11 @@ def main():
     now=datetime.now(radar.TZ);state=read(STATE);old=read(DATA)
     try:
         cal=calendar();expected=expected_session(now,cal)
+        if old.get('asof')==expected and old.get('status')=='complete':
+            print('同一交易日完整快照已備妥，不需重抓')
+            return 0
         legacy=ROOT/'verified_recovery'/f'{expected}.json'
         if legacy.exists():
-            if old.get('asof')==expected and old.get('status')=='complete':
-                print('同一交易日完整快照已備妥，不需重抓')
-                return 0
             # This immutable source is an exact earlier Git snapshot whose price audit succeeded.
             data=recover_verified_preview(read(legacy),state,expected,cal,now)
             write(DATA,data)
@@ -341,7 +362,14 @@ def main():
         # Completion, not start time, controls the before-open formal-signal cutoff.
         now=datetime.now(radar.TZ)
         if asof!=expected_session(now,cal):raise ValueError('擷取期間已跨行情日，拒絕發布過期快照')
-        state,preview,reason,is_end=evaluate(state,asof,rows,r12,r6,now,cal,turnover_complete)
+        waiting=turnover_complete is None and awaiting_publication(asof,now,cal)
+        state,preview,reason,is_end=evaluate(state,asof,rows,r12,r6,now,cal,bool(turnover_complete))
+        if waiting:
+            reason='150 檔動能已更新，證交所尚未公布當日發行股數。排程將自動補算，暫停 I2 與新訊號。'
+            print(f'::notice::{reason}')
+        elif not turnover_complete:
+            reason='換手率資料未通過查核，暫停 I2 與新訊號。'
+
         past={r['code']:r for r in old.get('rows',[])}
         for r in rows:
             r['extreme_momentum']=is_extreme(r['r12'])
@@ -355,7 +383,7 @@ def main():
           'last_attempt':now.isoformat(timespec='seconds'),'is_month_end':is_end,'sources':['元大0050及0051持股代理池（非官方歷史成分名單）','Yahoo Finance 含息還原價格衍生指標','TWSE 日期查核成交股數及發行股數']}
         write(STATE,state);write(DATA,data)
         print(f'D6-M {asof}: {reason}; I2候選 {len(preview["i2"])}; 模型核心 {state["model_core"]}')
-        return 0 if turnover_complete else 1
+        return 0 if turnover_complete or waiting else 1
     except Exception as exc:
         message='本次資料未通過稽核，保留前次快照，不產生新訊號。'
         if 'ETF持股未同步' in str(exc):message='ETF持股報表未同步，保留前次快照；已驗證報表將供重試，不產生新訊號。'

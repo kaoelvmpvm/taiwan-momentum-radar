@@ -2,9 +2,10 @@ name: D6-M + I2 daily research
 on:
   workflow_dispatch:
   schedule:
-    # Taipei: 22:17, 23:17; next weekday 07:17 and 08:07 (before market open).
+    # Taipei: 22:17, 23:17, following morning 03:37; next weekday 07:17 and 08:07 (before market open).
     - cron: '17 14 * * 1-5'
     - cron: '17 15 * * 1-5'
+    - cron: '37 19 * * 1-5'
     - cron: '17 23 * * 0-4'
     - cron: '7 0 * * 1-5'
   push:
@@ -57,14 +58,7 @@ jobs:
       - name: Fetch and evaluate signals
         id: evaluate
         continue-on-error: true
-        env:
-          SCHEDULE: ${{ github.event.schedule }}
-        run: |
-          if [ -n "$SCHEDULE" ] && python -c "import d6m_live as d; from datetime import datetime; a=d.read(d.DATA); assert a['status']=='complete' and a['asof']==d.expected_session(datetime.now(d.radar.TZ),d.calendar())"; then
-            echo 'Already validated for latest session; retry not needed'
-          else
-            python d6m_live.py
-          fi
+        run: python d6m_live.py
       - name: Commit verified data or stale status
         if: always() && !cancelled() && (steps.evaluate.outcome == 'success' || steps.evaluate.outcome == 'failure')
         run: |

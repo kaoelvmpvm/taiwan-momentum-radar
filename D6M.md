@@ -10,7 +10,7 @@
 - 不因這次上線改動先前回測，沒有重新挑選參數。歷史回測不保證未來優於買入持有。
 
 ## 更新
-每日星期一至五 22:15 台北時間（UTC 14:15），23:15 失敗重試（當日成功則不重算），下一交易日前 07:15 再試（週一至五），GitHub Actions 實際啟動可能延遲。休市日用最近已驗證交易日，正式信號只在上述時段產出。月末若資料晚到須於下一交易日開盤前手動重跑，否則跳過。交易日曆目前至2027-12-31，須維護。
+台北時間週一至五 22:17、23:17，週二至六 03:37，週一至五 07:17、08:07 執行。GitHub 可能延遲啟動。同交易日已完整即略過。只有證交所明確回覆最新發行股數未公布且其餘報表已驗證，才在下一交易日 08:00 前視為待公布。仍標示 partial_turnover，後續繼續補算。逾時或其他錯誤會回報失敗。月底正式訊號仍須在開盤前完成。交易日曆至 2027-12-31。
 - Actions → D6-M + I2 daily research → Run workflow 可手動更新。
 - `d6m_state.json`：模型核心、各月末前30%快照、正式信號歷史。
 - `site/data.json`：最新公開衍生資料；包含日期、稽核狀態、核心、當日預覽、最新正式信號、150檔。
@@ -24,5 +24,5 @@
 研究 repo 已公開。GitHub Actions 每次把最新衍生資料寫入 site/data.json。TWSE 當日發行股數未通過稽核時，先嘗試同報表 CSV 格式；兩者仍不合格時停止 I2，禁止以其他日期或估計值補齊。每日先驗證最新一日，再驗證其餘19日。
 - 獨立公開頁已驗證可開啟、個股列表及搜尋正常。
 - GitHub直接同步設計以短效OIDC驗證並讀回校驗，但2026-11-26實測GitHub執行環境對公開站的GET /data.json與POST /d6m-sync均回HTTP 403。為避免反覆失敗，直接同步預設停用；日後確認網路可達且授權正常才設定DIRECT_SITE_SYNC_ENABLED=true。研究資料更新排程不受影響。
-- 站內已建置擁有者授權的 publish_snapshot 與 read_snapshot_status 工具，可將指定 repo main:site/data.json 精確同步並驗證回讀。2026-11-26 已實際完成寫入及讀回驗證，並啟用站點定期同步（工作日 22:45、23:45、07:45）。
+- 公開站讀取時直接比對 GitHub main 分支的 site/data.json，若來源不可用則回退至儲存版本。站內 publish_snapshot 與 read_snapshot_status 可供擁有者同步及核對。原獨立同步排程已停用。新增列欄位時須同步更新公開站的欄位驗證。
 - GitHub Pages 公開備援：https://kaoelvmpvm.github.io/taiwan-momentum-radar/site/ 。網頁直接讀取 main 最新 site/data.json，避免 Actions 提交未觸發 Pages 重建造成過期；若讀取失敗，回退至 Pages 靜態快照。

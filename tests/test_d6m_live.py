@@ -91,6 +91,24 @@ class TestOfficialTurnover(unittest.TestCase):
             self.assertEqual(get.call_args_list[1].kwargs['params']['response'],'csv')
             self.assertEqual(live.daily_table('2026-11-26','shares'),out)
             self.assertEqual(get.call_count,2)
+    def test_twse_pending_still_checks_csv(self):
+        response=Mock(content=b'',headers={})
+        response.json.return_value={'stat':'查詢日期大於可查詢最大日期，請重新查詢!','total':0}
+        with TemporaryDirectory() as tmp,patch.object(live,'CACHE',Path(tmp)),patch.object(live.requests,'get',return_value=response) as get:
+            with self.assertRaises(live.SharesPending):live.daily_table('2026-11-26','shares')
+            self.assertEqual(get.call_count,2)
+    def test_only_latest_shares_may_wait(self):
+        days=list(range(20))
+        for failures,wait in [({19},True),({18},False),({18,19},False)]:
+            def report(day,kind):
+                if kind=='shares' and day in failures:raise live.SharesPending('delay')
+                return {'2330':100}
+            with patch.object(live,'daily_table',side_effect=report):
+                with self.assertRaises(ValueError) as err:live.collect_turnover(days,['2330'])
+                self.assertEqual(isinstance(err.exception,live.SharesPending),wait)
+    def test_before_open_retry_deadline(self):
+        for hour,wait in [('07:59',True),('08:00',False)]:
+            self.assertEqual(live.awaiting_publication('2026-11-27',dt('2026-11-30',hour),CAL),wait)
     def test_latest_day_missing_prevents_turnover_calculation(self):
         days=[str(i) for i in range(20)]
         def report(day,kind):
